@@ -13,6 +13,9 @@ HEADERS = (
     "incomeCurrencyShortTitle", "createdDate", "changedDate", "qrCode",
 )
 ZERO = Decimal(0)
+INITIAL_CATEGORIES = (
+    "Alimentação", "Compras", "Transporte", "Casa", "Saúde", "Lazer", "Salário", "Outros",
+)
 
 
 def amount(value):
@@ -74,6 +77,10 @@ class Ledger:
                 CHECK(source IS NOT NULL OR destination IS NOT NULL)
             );
             CREATE INDEX IF NOT EXISTS entries_day ON entries(day);
+            CREATE TABLE IF NOT EXISTS settings (
+                name TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS budgets (
                 month TEXT NOT NULL,
                 category TEXT NOT NULL REFERENCES categories(name) ON UPDATE CASCADE,
@@ -82,6 +89,30 @@ class Ledger:
                 PRIMARY KEY(month, category, currency)
             );
         """)
+
+        self._seed_categories()
+
+    def _seed_categories(self):
+        if self.setting("initial_categories"):
+            return
+        with self.db:
+            known = {name.casefold() for name in self.categories()}
+            self.db.executemany(
+                "INSERT OR IGNORE INTO categories VALUES (?)",
+                ((name,) for name in INITIAL_CATEGORIES if name.casefold() not in known),
+            )
+            self.db.execute("INSERT OR IGNORE INTO settings VALUES ('initial_categories', '1')")
+
+    def setting(self, name, default=""):
+        row = self.db.execute("SELECT value FROM settings WHERE name=?", (name,)).fetchone()
+        return row["value"] if row else default
+
+    def set_setting(self, name, value):
+        with self.db:
+            self.db.execute(
+                "INSERT INTO settings VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+                (name, value),
+            )
 
     def accounts(self):
         return self.db.execute("SELECT * FROM accounts ORDER BY name COLLATE NOCASE, currency").fetchall()

@@ -8,8 +8,8 @@ Dê duplo clique em **Abrir Project Money.cmd** ou execute `python app.py` nesta
 
 ## Fluxos disponíveis
 
-- Cadastre contas com saldo inicial e moeda. Os totais são exibidos por moeda.
-- Cadastre categorias e registre despesas, receitas e transferências. Para registrar uma transferência, preencha as duas contas e seus respectivos valores.
+- Cadastre contas com saldo inicial e moeda. Os totais são exibidos por moeda em Contas e Transações. Use **Ocultar saldo** para exibir `***` nos saldos. A preferência é lembrada ao reabrir o aplicativo.
+- Use as oito categorias iniciais do Android ou cadastre outras. Registre despesas, receitas e transferências. Para registrar uma transferência, preencha as duas contas e seus respectivos valores.
 - Consulte o saldo atual, as receitas e as despesas por mês. Use o planejamento para acompanhar limites mensais de despesas por categoria e moeda.
 - Importe e exporte transações no CSV Zenmoney de 13 colunas, em UTF-8, com ponto e vírgula. A importação cria contas e categorias necessárias e ignora registros CSV idênticos. Saldos iniciais e limites mensais ficam no banco local.
 

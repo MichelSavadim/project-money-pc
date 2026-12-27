@@ -11,15 +11,25 @@ from tkinter import filedialog, messagebox, ttk
 
 from ledger import Ledger, ZERO, iso_day
 
-BG = "#f5f5fa"
-INK = "#151516"
-MUTED = "#666773"
-LINE = "#ededf5"
-PAPER = "#ffffff"
-ACCENT = "#415cde"
-ACCENT_TINT = "#eaedff"
-GREEN = "#16815a"
-RED = "#c63736"
+BG = "#181920"
+INK = "#f3f3f7"
+MUTED = "#adaeba"
+LINE = "#343640"
+PAPER = "#22232c"
+INPUT = "#292a35"
+ACCENT = "#a7b4ff"
+ACCENT_TINT = "#313755"
+BLUE = "#415cde"
+CORAL = "#ff827a"
+CORAL_TINT = "#3c292e"
+GREEN = "#70d8ae"
+RED = "#ff827a"
+
+CATEGORY_ASSETS = {
+    "alimentação": "alimentacao", "compras": "compras", "transporte": "transporte",
+    "casa": "casa", "saúde": "saude", "lazer": "lazer", "salário": "salario",
+    "outros": "outros",
+}
 
 MONTHS = (
     "janeiro", "fevereiro", "março", "abril", "maio", "junho",
@@ -34,7 +44,8 @@ def money(value, currency):
     value = Decimal(value)
     places = max(2, -value.normalize().as_tuple().exponent)
     formatted = f"{value:,.{places}f}".translate(str.maketrans(",.", ".,"))
-    return f"{currency} {formatted}"
+    symbol = "R$" if currency == "BRL" else currency
+    return f"{symbol} {formatted}"
 
 
 def month_offset(month, offset):
@@ -44,21 +55,24 @@ def month_offset(month, offset):
 
 
 class Form(tk.Toplevel):
-    def __init__(self, app, title, fields, on_save):
+    def __init__(self, app, title, fields, on_save, *, masked=()):
         super().__init__(app.root)
         self.title(title)
+        self.configure(bg=PAPER)
         self.transient(app.root)
         self.resizable(False, False)
         self.values = {}
-        frame = ttk.Frame(self, padding=22)
+        frame = ttk.Frame(self, padding=22, style="Paper.TFrame")
         frame.pack()
         first = None
         for index, (label, value, choices) in enumerate(fields):
-            ttk.Label(frame, text=label).grid(row=index, column=0, sticky="w", padx=(0, 16), pady=5)
+            ttk.Label(frame, text=label, style="Paper.TLabel").grid(row=index, column=0, sticky="w", padx=(0, 16), pady=5)
             variable = tk.StringVar(self, value)
             self.values[label] = variable
             if choices is None:
                 control = ttk.Entry(frame, textvariable=variable, width=38)
+                if label in masked:
+                    control.configure(show="*")
             else:
                 control = ttk.Combobox(frame, textvariable=variable, values=choices, state="readonly", width=36)
             control.grid(row=index, column=1, sticky="ew", pady=5)
@@ -101,25 +115,41 @@ class App:
         root.configure(bg=BG)
         style = ttk.Style(root)
         style.theme_use("clam")
-        style.configure(".", font=("Segoe UI", 10))
+        style.configure(".", font=("Segoe UI", 10), background=PAPER, foreground=INK,
+                        bordercolor=LINE, lightcolor=LINE, darkcolor=LINE, troughcolor=BG,
+                        arrowcolor=MUTED, selectbackground=ACCENT_TINT, selectforeground=INK)
         style.configure("TFrame", background=BG)
         style.configure("Paper.TFrame", background=PAPER)
         style.configure("TLabel", background=BG, foreground=INK)
         style.configure("Paper.TLabel", background=PAPER)
-        style.configure("TButton", padding=(13, 8), background=PAPER, foreground=ACCENT,
-                        bordercolor=LINE, lightcolor=PAPER, darkcolor=PAPER)
+        style.configure("TButton", padding=(13, 8), background=INPUT, foreground=INK)
         style.map("TButton", background=[("active", ACCENT_TINT)])
-        style.configure("Accent.TButton", foreground=PAPER, background=ACCENT,
-                        bordercolor=ACCENT, lightcolor=ACCENT, darkcolor=ACCENT)
-        style.map("Accent.TButton", background=[("active", "#334bc1")])
+        style.configure("Accent.TButton", padding=(13, 8), foreground="#ffffff", background=BLUE,
+                        bordercolor=BLUE, lightcolor=BLUE, darkcolor=BLUE)
+        style.map("Accent.TButton", background=[("active", "#4d67ed")])
+        style.configure("Transaction.TButton", padding=(13, 8), foreground="#ffffff", background="#be3337",
+                        bordercolor="#be3337", lightcolor="#be3337", darkcolor="#be3337")
+        style.map("Transaction.TButton", background=[("active", "#ca4044")])
         style.configure("Treeview", background=PAPER, fieldbackground=PAPER, foreground=INK,
-                        rowheight=42, borderwidth=0, relief="flat")
+                        rowheight=46, borderwidth=0, relief="flat")
         style.configure("Treeview.Heading", background=PAPER, foreground=MUTED, padding=(10, 8),
                         relief="flat", borderwidth=0)
-        style.map("Treeview", background=[("selected", ACCENT_TINT)], foreground=[("selected", ACCENT)])
-        style.configure("TEntry", padding=6, bordercolor=LINE, lightcolor=PAPER, darkcolor=PAPER)
-        style.configure("TCombobox", padding=5, bordercolor=LINE, lightcolor=PAPER, darkcolor=PAPER)
-        style.map("TCombobox", fieldbackground=[("readonly", PAPER)])
+        style.map("Treeview", background=[("selected", ACCENT_TINT)], foreground=[("selected", INK)])
+        style.map("Treeview.Heading", background=[("active", INPUT)])
+        style.configure("TEntry", padding=6, fieldbackground=INPUT, foreground=INK, insertcolor=INK)
+        style.configure("TCombobox", padding=5, fieldbackground=INPUT, foreground=INK)
+        style.map("TCombobox", fieldbackground=[("readonly", INPUT)], foreground=[("readonly", INK)])
+        style.configure("Vertical.TScrollbar", background=INPUT, gripcount=0)
+        root.option_add("*TCombobox*Listbox.background", INPUT)
+        root.option_add("*TCombobox*Listbox.foreground", INK)
+        root.option_add("*TCombobox*Listbox.selectBackground", ACCENT_TINT)
+        root.option_add("*TCombobox*Listbox.selectForeground", INK)
+
+        asset_dir = Path(__file__).resolve().parent / "assets" / "categorias"
+        self.category_images = {
+            name: tk.PhotoImage(master=root, file=asset_dir / f"{asset}.png")
+            for name, asset in CATEGORY_ASSETS.items()
+        }
 
         sidebar = tk.Frame(root, bg=PAPER, width=204)
         sidebar.pack(side="left", fill="y")
@@ -128,8 +158,8 @@ class App:
         brand.pack(fill="x", padx=18, pady=(26, 26))
         mark = tk.Canvas(brand, width=32, height=32, bg=PAPER, highlightthickness=0)
         mark.pack(side="left", padx=(0, 9))
-        mark.create_oval(1, 1, 31, 31, fill=ACCENT, outline="")
-        mark.create_line(9, 21, 14, 16, 18, 19, 23, 11, fill=PAPER, width=2,
+        mark.create_oval(1, 1, 31, 31, fill=CORAL, outline="")
+        mark.create_line(9, 21, 14, 16, 18, 19, 23, 11, fill=BG, width=2,
                          capstyle="round", joinstyle="round")
         tk.Label(brand, text="Project Money", bg=PAPER, fg=INK, font=("Segoe UI", 13, "bold")).pack(side="left")
         self.navigation = {}
@@ -141,7 +171,7 @@ class App:
             glyph = tk.Label(item, text=icon, bg=PAPER, fg=MUTED, font=("Segoe MDL2 Assets", 12))
             glyph.pack(side="left", padx=(12, 10))
             button = tk.Button(item, text=page, bg=PAPER, fg=INK, relief="flat", bd=0,
-                               activebackground=ACCENT_TINT, activeforeground=ACCENT,
+                               activebackground=CORAL_TINT, activeforeground=CORAL,
                                anchor="w", pady=10, font=("Segoe UI", 10), cursor="hand2",
                                command=lambda selected=page: self.show(selected))
             button.pack(side="left", fill="x", expand=True)
@@ -157,10 +187,10 @@ class App:
         if page:
             self.page = page
         for name, (item, glyph, button) in self.navigation.items():
-            background = ACCENT_TINT if name == self.page else PAPER
+            background = CORAL_TINT if name == self.page else PAPER
             item.configure(bg=background)
-            glyph.configure(bg=background, fg=ACCENT if name == self.page else MUTED)
-            button.configure(bg=background, fg=ACCENT if name == self.page else INK)
+            glyph.configure(bg=background, fg=CORAL if name == self.page else MUTED)
+            button.configure(bg=background, fg=CORAL if name == self.page else INK)
         for child in self.body.winfo_children():
             child.destroy()
         header = ttk.Frame(self.body)
@@ -250,6 +280,38 @@ class App:
         if selection:
             callback(selection[0])
 
+    def category_icon(self, category):
+        return self.category_images.get((category or "").casefold(), self.category_images["outros"])
+
+    @property
+    def balance_hidden(self):
+        return self.ledger.setting("balance_hidden") == "1"
+
+    def toggle_balance(self):
+        try:
+            self.ledger.set_setting("balance_hidden", "0" if self.balance_hidden else "1")
+        except sqlite3.Error as error:
+            messagebox.showerror("Saldo", str(error), parent=self.root)
+            return
+        self.show()
+
+    def balance_banner(self, accounts, balances):
+        card = ttk.Frame(self.body, style="Paper.TFrame", padding=(16, 12))
+        card.pack(fill="x", pady=(0, 16))
+        toggle = "Mostrar saldo" if self.balance_hidden else "Ocultar saldo"
+        ttk.Button(card, text=toggle, command=self.toggle_balance).pack(side="right", padx=(12, 0))
+        totals = defaultdict(lambda: ZERO)
+        for account in accounts:
+            totals[account["currency"]] += balances[account["id"]]
+        if not totals:
+            totals["BRL"] = ZERO
+        value = "***" if self.balance_hidden else "   ·   ".join(
+            money(total, code) for code, total in sorted(totals.items())
+        )
+        ttk.Label(card, text="Saldo", style="Paper.TLabel", foreground=MUTED).pack(anchor="w")
+        ttk.Label(card, text=value, style="Paper.TLabel", wraplength=490,
+                  font=("Segoe UI", 22, "bold")).pack(anchor="w", pady=(4, 0))
+
     def overview(self):
         totals = defaultdict(lambda: [ZERO, ZERO, ZERO])
         expenses = defaultdict(lambda: ZERO)
@@ -266,7 +328,8 @@ class App:
                 totals[row["destination_currency"]][1] += Decimal(row["received"])
 
         self.summary(self.body, [
-            (label, [money(values[index], currency) for currency, values in sorted(totals.items())], color)
+            (label, ["***"] if index == 0 and self.balance_hidden else
+             [money(values[index], currency) for currency, values in sorted(totals.items())], color)
             for index, (label, color) in enumerate((
                 ("Saldo atual", INK), ("Renda do mês", GREEN), ("Gastos do mês", RED)
             ))
@@ -293,7 +356,7 @@ class App:
                 right = event.width - 140
                 chart.create_rectangle(188, y - 5, right, y + 5, fill=ACCENT_TINT, outline="")
                 chart.create_rectangle(188, y - 5, 188 + (right - 188) * float(value / largest),
-                                       y + 5, fill=ACCENT, outline="")
+                                       y + 5, fill=BLUE, outline="")
                 chart.create_text(event.width - 16, y, text=money(value, currency),
                                   anchor="e", fill=INK, font=("Segoe UI", 10, "bold"))
 
@@ -305,8 +368,9 @@ class App:
     def accounts(self):
         rows = {str(row["id"]): row for row in self.ledger.accounts()}
         balances = self.ledger.balances()
+        self.balance_banner(rows.values(), balances)
         toolbar = self.toolbar()
-        self.action(toolbar, "Nova conta", lambda: self.account_form(), True)
+        self.action(toolbar, "+ Nova conta", lambda: self.account_form(), True)
         if not rows:
             self.empty(self.body, "Nenhuma conta cadastrada",
                        "Crie uma conta ou importe um CSV para acompanhar os saldos.")
@@ -315,22 +379,18 @@ class App:
             self.selected(tree, lambda key: self.account_form(rows[key]))
 
         self.action(toolbar, "Editar", edit)
-        totals = defaultdict(lambda: ZERO)
-        for row in rows.values():
-            totals[row["currency"]] += balances[row["id"]]
-        self.summary(self.body, [
-            ("Saldo atual", [money(value, code) for code, value in sorted(totals.items())], INK)
-        ])
         ttk.Label(self.body, text="Cartões e contas", font=("Segoe UI", 15, "bold")).pack(
             anchor="w", pady=(2, 10)
         )
         tree = self.table([("Conta", 240, "w"), ("Moeda", 75, "w"), ("Saldo inicial", 140, "e"),
                            ("Saldo atual", 140, "e")])
+        hidden = self.balance_hidden
         for key, row in rows.items():
             currency = row["currency"]
-            tree.insert("", "end", iid=key, values=(
-                row["name"], currency, money(row["opening"], currency), money(balances[row["id"]], currency)
-            ), tags=("negative",) if balances[row["id"]] < ZERO else ())
+            opening = "***" if hidden else money(row["opening"], currency)
+            current = "***" if hidden else money(balances[row["id"]], currency)
+            tree.insert("", "end", iid=key, values=(row["name"], currency, opening, current),
+                        tags=("negative",) if not hidden and balances[row["id"]] < ZERO else ())
         tree.bind("<Double-1>", lambda _: edit())
 
     def account_form(self, row=None):
@@ -338,15 +398,16 @@ class App:
                   ("Saldo inicial", row["opening"] if row else "0", None)]
         Form(self, "Editar conta" if row else "Nova conta", fields, lambda value: self.ledger.save_account(
             row["id"] if row else None, value["Nome"], value["Moeda"], value["Saldo inicial"]
-        ))
+        ), masked=("Saldo inicial",) if row and self.balance_hidden else ())
 
     def categories(self):
         toolbar = self.toolbar()
         self.action(toolbar, "Nova categoria", lambda: self.category_form(), True)
         self.action(toolbar, "Editar", lambda: self.selected(tree, self.category_form))
-        tree = self.table([("Categoria", 400, "w")])
+        tree = self.table([("#0", 400, "w")], grouped=True)
+        tree.heading("#0", text="Categoria")
         for category in self.ledger.categories():
-            tree.insert("", "end", iid=category, values=(category,))
+            tree.insert("", "end", iid=category, text=category, image=self.category_icon(category))
         tree.bind("<Double-1>", lambda _: self.selected(tree, self.category_form))
 
     def category_form(self, category=None):
@@ -360,8 +421,10 @@ class App:
         return "Despesa" if row["source"] else "Receita"
 
     def transactions(self):
+        self.balance_banner(self.ledger.accounts(), self.ledger.balances())
         toolbar = self.toolbar()
-        self.action(toolbar, "+ Nova transação", self.entry_form, True)
+        ttk.Button(toolbar, text="+ Nova transação", command=self.entry_form,
+                   style="Transaction.TButton").pack(side="left", padx=(0, 8))
         rows = {f"entry-{row['id']}": row for row in self.ledger.entries()}
         if not rows:
             self.empty(self.body, "Nenhuma transação registrada",
@@ -458,7 +521,8 @@ class App:
                 else:
                     value = "+" + money(row["received"], row["destination_currency"])
                 heading = category or description or entry_kind
-                tree.insert(row["day"], "end", iid=key, text=heading, values=(accounts, value))
+                tree.insert(row["day"], "end", iid=key, text=heading, values=(accounts, value),
+                            image=self.category_icon(category) if entry_kind != "Transferência" else "")
             if not tree.get_children():
                 tree.insert("", "end", text="Nenhuma transação encontrada", tags=("day",))
             show_detail()
