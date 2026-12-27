@@ -1,4 +1,6 @@
 """Tkinter controls for checking and accepting a GitHub release."""
+import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -9,7 +11,10 @@ from queue import Empty, SimpleQueue
 from threading import Thread
 from tkinter import messagebox, ttk
 
-from updater import REPOSITORY_URL, data_directory, install_release, latest_release, read_version, version_text
+from updater import (
+    REPOSITORY_URL, data_directory, download_windows_installer, install_release,
+    latest_release, parse_version, read_version, version_text, windows_notes_path,
+)
 
 CHECK_INTERVAL_MS = 60 * 60 * 1000
 
@@ -19,6 +24,7 @@ class ReleaseControls:
         self.root = root
         self.ledger = ledger
         self.directory = Path(__file__).resolve().parent
+        self.frozen = getattr(sys, "frozen", False)
         self.version = read_version(self.directory)
         self.results = SimpleQueue()
         self.task = None
@@ -126,7 +132,8 @@ class ReleaseControls:
         def accept():
             close()
             self.check_button.configure(text="Instalando…", state="disabled")
-            self._start("install", lambda: install_release(release, data_directory()))
+            install = download_windows_installer if self.frozen else install_release
+            self._start("install", lambda: install(release, data_directory()))
 
         ttk.Button(actions, text="Agora não", command=close).pack(side="left")
         ttk.Button(actions, text="Pular esta versão", command=skip).pack(side="left", padx=8)
@@ -142,9 +149,16 @@ class ReleaseControls:
         if self.ledger.setting(seen_key) == "1":
             return
         try:
-            notes = (self.directory / "UPDATE_NOTES.txt").read_text(encoding="utf-8")
-            tag = (self.directory / "UPDATE_TAG").read_text(encoding="ascii").strip()
-        except OSError:
+            if self.frozen:
+                receipt = windows_notes_path(data_directory(), self.version)
+                payload = json.loads(receipt.read_text(encoding="utf-8"))
+                tag, notes = payload["tag"], payload["notes"]
+            else:
+                notes = (self.directory / "UPDATE_NOTES.txt").read_text(encoding="utf-8")
+                tag = (self.directory / "UPDATE_TAG").read_text(encoding="ascii").strip()
+            if not isinstance(notes, str) or parse_version(tag) != self.version:
+                return
+        except (OSError, ValueError, TypeError, KeyError):
             return
 
         dialog = tk.Toplevel(self.root)
@@ -187,12 +201,27 @@ class ReleaseControls:
         except sqlite3.Error as error:
             messagebox.showerror("Atualizações", str(error), parent=dialog)
 
-    def _restart(self, directory):
+    def _restart(self, update_path):
         try:
-            subprocess.Popen([sys.executable, str(directory / "app.py")], cwd=directory,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if self.frozen:
+                from ctypes import windll
+
+                # The installer and the relaunched executable need clean runtime paths.
+                set_dll_directory = windll.kernel32.SetDllDirectoryW
+                set_dll_directory(None)
+                try:
+                    subprocess.Popen([
+                        str(update_path), "/SILENT", "/NORESTART", "/RESTARTAPP=1",
+                        f"/WAITPID={os.getpid()}", f"/DIR={Path(sys.executable).resolve().parent}",
+                    ], cwd=update_path.parent, env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
+                finally:
+                    set_dll_directory(str(self.directory))
+            else:
+                subprocess.Popen([sys.executable, str(update_path / "app.py")], cwd=update_path,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except OSError:
-            messagebox.showinfo("Atualizações", "Atualização instalada. Reabra pelo atalho do Project Money.",
-                                parent=self.root)
+            text = ("Não foi possível abrir o instalador. Tente pela página da release."
+                    if self.frozen else "Atualização instalada. Reabra pelo atalho do Project Money.")
+            messagebox.showerror("Atualizações", text, parent=self.root)
         else:
             self.root.destroy()

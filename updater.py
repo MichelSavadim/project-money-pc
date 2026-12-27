@@ -1,5 +1,7 @@
 """Fetch stable Project Money releases and install them beside the local database."""
+import hashlib
 import io
+import json
 import os
 import re
 import shutil
@@ -7,7 +9,7 @@ import stat
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from time import time_ns
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -20,6 +22,8 @@ REPOSITORY_URL = f"https://github.com/{REPOSITORY}"
 VERSION_PATTERN = r"v?(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})"
 MAX_ARCHIVE = 24 * 1024 * 1024
 MAX_EXTRACTED = 48 * 1024 * 1024
+MAX_INSTALLER = 128 * 1024 * 1024
+WINDOWS_INSTALLER = "ProjectMoney-Setup-x64.exe"
 REQUIRED_FILES = {
     "app.py", "ledger.py", "launcher.py", "updater.py", "update_ui.py",
     *{f"assets/categorias/{name}.png" for name in (
@@ -67,7 +71,8 @@ def read_version(directory):
 class GitHubRedirect(HTTPRedirectHandler):
     def redirect_request(self, request, response, code, message, headers, new_url):
         url = urlsplit(new_url)
-        if url.scheme != "https" or url.netloc not in {"github.com", "codeload.github.com"}:
+        allowed_hosts = {"github.com", "codeload.github.com", "release-assets.githubusercontent.com"}
+        if url.scheme != "https" or url.netloc not in allowed_hosts:
             raise UpdateError("O GitHub retornou um endereço inesperado para a atualização.")
         return super().redirect_request(request, response, code, message, headers, new_url)
 
@@ -227,9 +232,7 @@ def install_release(release, data_dir):
             (staging / "VERSION").write_text(version + "\n", encoding="ascii")
             if not _valid_installation(staging, release.version):
                 raise UpdateError("A release não contém todos os arquivos necessários para abrir o app.")
-            notes = _release_notes(release)
-            if not notes:
-                notes = "Consulte os detalhes desta versão na página da release no GitHub."
+            notes = _notes_text(release)
             (staging / "UPDATE_NOTES.txt").write_text(notes, encoding="utf-8")
             (staging / "UPDATE_TAG").write_text(release.tag + "\n", encoding="ascii")
             try:
@@ -240,3 +243,58 @@ def install_release(release, data_dir):
         return target
     except (OSError, BadZipFile, RuntimeError, NotImplementedError) as error:
         raise UpdateError("Não foi possível instalar a release. A versão atual continua disponível.") from error
+
+
+def _notes_text(release):
+    return _release_notes(release) or "Consulte os detalhes desta versão na página da release no GitHub."
+
+
+def windows_notes_path(data_dir, version):
+    return data_dir / "release-notes" / f"v{version_text(version)}.json"
+
+
+def download_windows_installer(release, data_dir):
+    if parse_version(release.tag) != release.version:
+        raise UpdateError("A tag não corresponde à versão solicitada.")
+    asset = f"{REPOSITORY_URL}/releases/download/{release.tag}/{WINDOWS_INSTALLER}"
+    installer = None
+    try:
+        with _github_get(asset + ".sha256") as response:
+            checksum_file = response.read(257).decode("ascii").strip()
+        checksum = re.fullmatch(r"([0-9a-fA-F]{64})(?:[ \t]+\*?ProjectMoney-Setup-x64\.exe)?", checksum_file)
+        if not checksum:
+            raise UpdateError("A release não fornece uma soma de verificação válida para o instalador.")
+        digest = hashlib.sha256()
+        size = 0
+        with NamedTemporaryFile(prefix="ProjectMoney-Setup-", suffix=".exe", delete=False) as output:
+            installer = Path(output.name)
+            with _github_get(asset) as response:
+                while chunk := response.read(256 * 1024):
+                    size += len(chunk)
+                    if size > MAX_INSTALLER:
+                        raise UpdateError("O instalador da atualização é maior do que o esperado.")
+                    digest.update(chunk)
+                    output.write(chunk)
+        if digest.hexdigest() != checksum[1].lower():
+            raise UpdateError("O instalador baixado não corresponde à soma de verificação da release.")
+
+        receipt = windows_notes_path(data_dir, release.version)
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        notes = json.dumps({"tag": release.tag, "notes": _notes_text(release)}, ensure_ascii=False)
+        with TemporaryDirectory(prefix=".notes-", dir=receipt.parent) as temporary:
+            staged = Path(temporary) / receipt.name
+            staged.write_text(notes, encoding="utf-8")
+            staged.replace(receipt)
+        return installer
+    except HTTPError as error:
+        if installer:
+            installer.unlink(missing_ok=True)
+        if error.code == 404:
+            raise UpdateError("O instalador para Windows ainda não foi publicado nesta release.") from error
+        raise UpdateError(f"O GitHub retornou HTTP {error.code} ao baixar o instalador.") from error
+    except (OSError, UnicodeError, UpdateError) as error:
+        if installer:
+            installer.unlink(missing_ok=True)
+        if isinstance(error, UpdateError):
+            raise
+        raise UpdateError("Não foi possível preparar o instalador para Windows.") from error
