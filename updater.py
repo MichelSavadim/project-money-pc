@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import time_ns
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -80,7 +81,8 @@ def _github_get(url):
 
 def latest_release(current_version):
     try:
-        with _github_get(f"{REPOSITORY_URL}/releases/latest") as response:
+        # The public redirect can be cached even after a release is published.
+        with _github_get(f"{REPOSITORY_URL}/releases/latest?check={time_ns()}") as response:
             url = urlsplit(response.geturl())
         if url.netloc != "github.com" or url.scheme != "https":
             raise UpdateError("O GitHub retornou um endereço inesperado para a release.")
@@ -127,7 +129,7 @@ class _NotesParser(HTMLParser):
 
 def _release_notes(release):
     try:
-        with _github_get(f"{REPOSITORY_URL}/releases.atom") as response:
+        with _github_get(f"{REPOSITORY_URL}/releases.atom?check={time_ns()}") as response:
             feed = response.read(1024 * 1024 + 1)
         if len(feed) > 1024 * 1024:
             return ""
