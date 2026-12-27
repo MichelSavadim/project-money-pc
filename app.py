@@ -1,6 +1,5 @@
 """Project Money desktop application."""
 import csv
-import os
 import sqlite3
 import tkinter as tk
 from collections import defaultdict
@@ -10,6 +9,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from ledger import Ledger, ZERO, iso_day
+from update_ui import ReleaseControls
+from updater import data_directory
 
 BG = "#181920"
 INK = "#f3f3f7"
@@ -162,6 +163,7 @@ class App:
         mark.create_line(9, 21, 14, 16, 18, 19, 23, 11, fill=BG, width=2,
                          capstyle="round", joinstyle="round")
         tk.Label(brand, text="Project Money", bg=PAPER, fg=INK, font=("Segoe UI", 13, "bold")).pack(side="left")
+        self.release_controls = ReleaseControls(root, sidebar, ledger)
         self.navigation = {}
         for index, (page, icon) in enumerate(self.NAVIGATION):
             if index == 4:
@@ -664,7 +666,7 @@ class App:
 def main():
     root = tk.Tk()
     root.withdraw()
-    data_dir = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Project Money"
+    data_dir = data_directory()
     try:
         data_dir.mkdir(parents=True, exist_ok=True)
         ledger = Ledger(data_dir / "project-money.sqlite3")
